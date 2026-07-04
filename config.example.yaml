@@ -13,7 +13,24 @@ consumption:
     - sensor.powermeter_fernseher_summe_verbraucht
     - sensor.powermeter_klimaanlage_summe_verbraucht
     - sensor.powermeter_schreibtisch_summe_verbraucht
-    # - sensor.midea_portasplit_total_energy   # portable AC (data starts 2026-05-30)
+    - sensor.midea_portasplit_total_energy       # portable AC (data starts 2026-05-30)
+
+# --- Whole-home reconciliation ---------------------------------------------
+# A cumulative meter (kWh) that covers ALL consumption. Here it is a MANUAL
+# reading (entered occasionally), so it has no hourly shape — only accurate
+# totals between readings. Used to estimate the share of consumption the plugs
+# miss, and to bracket the cost of that unmeasured energy (best/avg/worst).
+# Leave meter_entity null to skip and run the plug-only comparison.
+whole_home:
+  meter_entity: sensor.octopus_a_fb163bb8_electricity_latest_reading
+  # Drop leading readings whose implied rate exceeds this (kWh/day). Filters the
+  # spurious initial-sync reading (e.g. a stale value before the meter settled).
+  max_plausible_kwh_per_day: 50.0
+  # Share of hours treated as "cheap"/"expensive" for the best/worst bounds.
+  price_quantile: 0.25
+  # Average-case profile for the unmeasured remainder: flat baseload or the same
+  # hourly shape as the measured plugs.
+  average_profile: flat            # flat | measured
 
 time_range:
   # ISO dates (YYYY-MM-DD) or null for earliest/latest available. Interpreted in `timezone`.

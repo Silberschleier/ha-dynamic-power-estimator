@@ -6,7 +6,8 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .config import DynamicTariff, FixedTariff
+from .config import DynamicTariff, FixedTariff, WholeHome
+from .coverage import Coverage
 from .tariff import (
     dynamic_gross_price_eur_kwh,
     fixed_gross_price_eur_kwh,
@@ -38,6 +39,95 @@ class Result:
     def savings(self) -> float:
         """Positive = dynamic is cheaper."""
         return self.fixed_total - self.dynamic_total
+
+
+@dataclass
+class WholeHomeResult:
+    coverage: Coverage
+    whole_home_kwh: float
+    measured_dynamic_cost: float          # real cost of the measured (plug) load
+    measured_fixed_cost: float
+    dyn_base_fees: float
+    fixed_base_fees: float
+    months: int
+    fixed_total: float                    # scenario-independent (flat price)
+    # uncovered-energy pricing per scenario (gross EUR/kWh) and resulting totals
+    scenario_prices: dict[str, float]
+    dynamic_totals: dict[str, float]
+
+    def savings(self, scenario: str) -> float:
+        return self.fixed_total - self.dynamic_totals[scenario]
+
+
+def compare_whole_home(
+    measured: pd.Series,
+    spot: pd.Series,
+    coverage: Coverage,
+    dynamic: DynamicTariff,
+    fixed: FixedTariff,
+    whole_home: WholeHome,
+) -> WholeHomeResult:
+    """Cost of the *whole home* under dynamic vs fixed, over the coverage span.
+
+    The measured (plug) load is priced hour-by-hour at its real spot cost. The
+    unmeasured remainder has a known volume but unknown timing, so its cost is
+    bracketed: ``best`` prices it in the cheapest hours, ``worst`` in the most
+    expensive, and ``average`` assumes a flat (or measured-shaped) profile.
+    """
+    df = pd.DataFrame({"kwh": measured, "spot_eur_kwh": spot}).dropna()
+    df = df[(df.index >= coverage.start) & (df.index < coverage.end)]
+    if df.empty:
+        raise ValueError("no overlapping hours within the coverage span")
+
+    dyn_price = dynamic_gross_price_eur_kwh(df["spot_eur_kwh"], dynamic)
+    fixed_price = fixed_gross_price_eur_kwh(fixed)
+
+    measured_dyn = float((df["kwh"] * dyn_price).sum())
+    measured_fixed = float((df["kwh"] * fixed_price).sum())
+
+    # Scenario prices (gross EUR/kWh) for the uncovered energy.
+    ordered = dyn_price.sort_values()
+    k = max(1, int(len(ordered) * whole_home.price_quantile))
+    measured_weight = df["kwh"].sum()
+    avg_measured = (
+        float((df["kwh"] * dyn_price).sum() / measured_weight)
+        if measured_weight
+        else float(dyn_price.mean())
+    )
+    scenario_prices = {
+        "best": float(ordered.iloc[:k].mean()),
+        "average": avg_measured
+        if whole_home.average_profile == "measured"
+        else float(dyn_price.mean()),
+        "worst": float(ordered.iloc[-k:].mean()),
+    }
+
+    # Prorate the monthly base fee by the span's actual duration (the coverage
+    # window rarely lines up with calendar months).
+    span_days = (coverage.end - coverage.start).total_seconds() / 86400
+    months = span_days / (365.25 / 12)
+    dyn_base = months * dynamic.monthly_base_fee_eur
+    fixed_base = months * fixed.monthly_base_fee_eur
+    uncovered = coverage.uncovered_kwh
+
+    dynamic_totals = {
+        name: measured_dyn + uncovered * price + dyn_base
+        for name, price in scenario_prices.items()
+    }
+    fixed_total = coverage.whole_home_kwh * fixed_price + fixed_base
+
+    return WholeHomeResult(
+        coverage=coverage,
+        whole_home_kwh=coverage.whole_home_kwh,
+        measured_dynamic_cost=measured_dyn,
+        measured_fixed_cost=measured_fixed,
+        dyn_base_fees=dyn_base,
+        fixed_base_fees=fixed_base,
+        months=months,
+        fixed_total=fixed_total,
+        scenario_prices=scenario_prices,
+        dynamic_totals=dynamic_totals,
+    )
 
 
 def compare(

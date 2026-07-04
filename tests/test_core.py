@@ -106,3 +106,87 @@ def test_missing_entity_raises(tmp_path):
     _make_stats_db(db, {"sensor.a": [(0, 0.0), (3600, 1.0)]})
     with pytest.raises(ValueError, match="not found"):
         read_hourly_consumption(db, ["sensor.a", "sensor.missing"])
+
+
+def _make_meter_db(path, entity, points):
+    con = sqlite3.connect(path)
+    con.executescript(
+        """
+        CREATE TABLE statistics_meta (
+            id INTEGER PRIMARY KEY, statistic_id TEXT, unit_of_measurement TEXT, has_sum INT
+        );
+        CREATE TABLE statistics (
+            id INTEGER PRIMARY KEY, metadata_id INT, start_ts FLOAT, state FLOAT
+        );
+        """
+    )
+    con.execute("INSERT INTO statistics_meta VALUES (1,?,?,1)", (entity, "kWh"))
+    for iso, state in points:
+        ts = pd.Timestamp(iso, tz="UTC").timestamp()
+        con.execute(
+            "INSERT INTO statistics (metadata_id, start_ts, state) VALUES (1,?,?)",
+            (ts, state),
+        )
+    con.commit()
+    con.close()
+
+
+def test_drop_spurious_leading_reading():
+    from ha_dynamic_power_estimator.coverage import _drop_spurious_leading
+
+    idx = pd.to_datetime(["2026-03-15", "2026-04-01", "2026-05-01"], utc=True)
+    readings = pd.Series([45000.0, 47700.0, 47900.0], index=idx)  # 158 kWh/day jump
+    cleaned = _drop_spurious_leading(readings, max_kwh_per_day=50)
+    assert list(cleaned) == [47700.0, 47900.0]
+
+
+def test_compute_coverage(tmp_path):
+    from ha_dynamic_power_estimator.coverage import compute_coverage
+
+    db = tmp_path / "m.db"
+    _make_meter_db(
+        db,
+        "sensor.meter",
+        [("2026-03-15", 45000.0), ("2026-04-01", 47700.0), ("2026-05-01", 47900.0)],
+    )
+    idx = pd.date_range("2026-04-01", "2026-05-01", freq="h", tz="UTC")
+    measured = pd.Series(0.25, index=idx)  # 720 h in [start, end) -> 180 kWh
+    cov = compute_coverage(db, "sensor.meter", measured, max_kwh_per_day=50)
+    assert cov.start == pd.Timestamp("2026-04-01", tz="UTC")
+    assert cov.whole_home_kwh == pytest.approx(200.0)  # spurious start dropped
+    assert cov.measured_kwh == pytest.approx(180.0)
+    assert cov.ratio == pytest.approx(0.90)
+    assert cov.uncovered_kwh == pytest.approx(20.0)
+
+
+def test_whole_home_scenarios_bracket():
+    from ha_dynamic_power_estimator.compare import compare_whole_home
+    from ha_dynamic_power_estimator.config import WholeHome
+    from ha_dynamic_power_estimator.coverage import Coverage
+
+    idx = pd.date_range("2026-04-01", periods=48, freq="h", tz="UTC")
+    spot = pd.Series([0.05 + 0.10 * (h % 24) / 23 for h in range(48)], index=idx)
+    measured = pd.Series(0.3, index=idx)
+    cov = Coverage(
+        start=idx[0],
+        end=idx[-1] + pd.Timedelta(hours=1),
+        whole_home_kwh=100.0,
+        measured_kwh=float(measured.sum()),
+        uncovered_kwh=100.0 - float(measured.sum()),
+        ratio=float(measured.sum()) / 100.0,
+        intervals=pd.DataFrame(),
+    )
+    dyn = DynamicTariff(monthly_base_fee_eur=10.0)
+    fixed = FixedTariff(working_price_ct=35.0, monthly_base_fee_eur=10.0)
+    r = compare_whole_home(measured, spot, cov, dyn, fixed, WholeHome(price_quantile=0.25))
+
+    assert r.scenario_prices["best"] < r.scenario_prices["worst"]
+    assert (
+        r.dynamic_totals["best"]
+        <= r.dynamic_totals["average"]
+        <= r.dynamic_totals["worst"]
+    )
+    # fixed is flat: whole_home_kwh * price + duration-prorated base fee
+    span_days = (cov.end - cov.start).total_seconds() / 86400
+    expected_base = span_days / (365.25 / 12) * 10.0
+    assert r.fixed_total == pytest.approx(100.0 * 0.35 + expected_base)

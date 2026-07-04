@@ -42,6 +42,14 @@ class FixedTariff:
 
 
 @dataclass
+class WholeHome:
+    meter_entity: str | None = None
+    max_plausible_kwh_per_day: float = 50.0
+    price_quantile: float = 0.25
+    average_profile: str = "flat"  # "flat" | "measured"
+
+
+@dataclass
 class Config:
     db_path: Path
     entities: list[str]
@@ -50,6 +58,7 @@ class Config:
     cache_path: Path
     dynamic: DynamicTariff
     fixed: FixedTariff
+    whole_home: WholeHome
     _base_dir: Path = field(default=Path("."))
 
     @classmethod
@@ -78,5 +87,6 @@ class Config:
             ),
             dynamic=DynamicTariff(**(raw.get("dynamic_tariff") or {})),
             fixed=FixedTariff(**(raw.get("fixed_tariff") or {})),
+            whole_home=WholeHome(**(raw.get("whole_home") or {})),
             _base_dir=base_dir,
         )

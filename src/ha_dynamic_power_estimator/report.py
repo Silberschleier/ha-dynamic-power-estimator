@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .compare import Result
+from .compare import Result, WholeHomeResult
 from .config import DynamicTariff
 
 
@@ -41,6 +41,49 @@ def summary_text(result: Result, dynamic: DynamicTariff, tz: str) -> str:
         f" Break-even markup       : {result.break_even_markup_ct:.2f} ct/kWh (net)"
         "   <- above this, dynamic loses",
         "=" * 60,
+    ]
+    return "\n".join(lines)
+
+
+def whole_home_summary(wh: WholeHomeResult, tz: str) -> str:
+    cov = wh.coverage
+    span = f"{cov.start.tz_convert(tz):%Y-%m-%d} to {cov.end.tz_convert(tz):%Y-%m-%d}"
+    k = wh.whole_home_kwh
+
+    def eff(total: float) -> str:
+        return f"{total / k * 100:.1f} ct/kWh" if k else "n/a"
+
+    lines = [
+        "=" * 64,
+        " Whole-home estimate (plugs + unmeasured remainder)",
+        "=" * 64,
+        f" Coverage span     : {span} ({wh.months:.1f} month(s))",
+        f" Whole-home meter  : {k:,.1f} kWh",
+        f" Measured by plugs : {cov.measured_kwh:,.1f} kWh  ({cov.ratio * 100:.0f}% coverage)",
+        f" Unmeasured        : {cov.uncovered_kwh:,.1f} kWh  (timing unknown -> bracketed)",
+        "",
+        f" Fixed tariff total: {_eur(wh.fixed_total)}   ({eff(wh.fixed_total)})",
+        "",
+        " Dynamic (spot) total — unmeasured energy priced by scenario:",
+    ]
+    labels = {
+        "best": "best  (unmeasured load in cheapest hours)",
+        "average": "avg   (flat / neutral profile)",
+        "worst": "worst (unmeasured load in peak hours)",
+    }
+    for name in ("best", "average", "worst"):
+        total = wh.dynamic_totals[name]
+        save = wh.savings(name)
+        verdict = "dynamic saves" if save > 0 else "dynamic costs extra"
+        lines.append(
+            f"   {labels[name]:<42}: {_eur(total)}  ({eff(total)})"
+            f"  -> {verdict} {_eur(abs(save))}"
+        )
+    lines += [
+        "-" * 64,
+        f" Bottom line: vs fixed, dynamic ranges from {_eur(wh.savings('worst'))}"
+        f" to {_eur(wh.savings('best'))}, ~{_eur(wh.savings('average'))} on the neutral profile.",
+        "=" * 64,
     ]
     return "\n".join(lines)
 

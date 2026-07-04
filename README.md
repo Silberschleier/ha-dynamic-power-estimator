@@ -21,8 +21,17 @@ the difference.
    `(spot + supplier_markup + grid_fees + electricity_tax + levies) × (1 + VAT)`,
    plus a monthly base fee. The fixed tariff is your all-in gross working price
    plus its base fee.
-4. **Compare** — totals, effective ct/kWh, monthly breakdown, and the
-   **break-even markup** (the supplier fee at which dynamic stops paying off).
+4. **Whole-home reconciliation** — the plug meters only capture part of the
+   house. An optional whole-home meter (here a **manual** cumulative reading)
+   gives the true total between readings. The tool measures the *coverage*
+   (~53% in this setup), then brackets the cost of the unmeasured remainder,
+   whose hourly timing is unknown:
+   - **best** — priced in the cheapest hours (flexible/night load),
+   - **average** — a flat (or measured-shaped) profile,
+   - **worst** — priced in the peak hours.
+5. **Compare** — whole-home cost band (dynamic best/avg/worst vs fixed), plus a
+   measured-load detail view with monthly breakdown and the **break-even markup**
+   (the supplier fee at which dynamic stops paying off).
 
 ## Setup
 
@@ -66,14 +75,21 @@ Everything lives in `config.yaml` (see `config.example.yaml`):
 - `time_range` — `start`/`end` (dates, or `null` for full history) and timezone.
 - `dynamic_tariff` — net ct/kWh components + VAT + monthly base fee.
 - `fixed_tariff` — your current gross working price + base fee.
+- `whole_home` — optional cumulative meter covering all consumption
+  (`meter_entity: null` skips it). `max_plausible_kwh_per_day` filters a
+  spurious initial-sync reading; `price_quantile` sets how many hours count as
+  cheap/expensive for the best/worst bounds; `average_profile` is `flat` or
+  `measured`.
 
 ## Caveats
 
-- Option B sums individual device plugs, so it captures **only those devices**,
-  not whole-home consumption. The absolute € figures are for that subset; the
-  dynamic-vs-fixed **ratio** is the meaningful signal.
-- Base fees are per-household but here apply to partial consumption, so the
-  effective ct/kWh is inflated equally for both tariffs.
+- The plug meters cover only ~half of the house; the whole-home block estimates
+  the rest via the meter and a best/avg/worst band. Because the unmeasured
+  timing is unknown, that band is the honest uncertainty — narrow it only with
+  higher-resolution whole-home data.
+- The whole-home meter here is a **manual** reading: individual reading
+  intervals are noisy (a `>100%` coverage row flags a misread), so coverage is
+  measured over the whole trustworthy span, not per interval.
 - Spot prices are the raw EPEX day-ahead market price; adjust the fee/levy
   parameters to match a specific provider (Tibber, aWATTar, Ostrom, …).
 

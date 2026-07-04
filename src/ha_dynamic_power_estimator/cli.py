@@ -8,11 +8,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from .compare import compare
+from .compare import compare, compare_whole_home
 from .config import Config
+from .coverage import compute_coverage
 from .ha_data import available_energy_statistics, read_hourly_consumption
 from .prices import get_spot_prices
-from .report import monthly_table, summary_text, write_outputs
+from .report import monthly_table, summary_text, whole_home_summary, write_outputs
 
 
 def _resolve_range(cfg: Config, cli_start: str | None, cli_end: str | None):
@@ -48,31 +49,49 @@ def main(argv: list[str] | None = None) -> int:
         print(available_energy_statistics(cfg.db_path).to_string(index=False))
         return 0
 
-    consumption = read_hourly_consumption(
+    full = read_hourly_consumption(
         cfg.db_path, cfg.entities, tz=cfg.time_range.timezone
-    )["total"]
+    )["total"].dropna()
 
+    if full.empty:
+        print("No consumption data found for the configured entities.", file=sys.stderr)
+        return 1
+
+    spot = get_spot_prices(
+        full.index.min(), full.index.max(), market=cfg.market, cache_path=cfg.cache_path
+    )
+    tz = cfg.time_range.timezone
+
+    # --- Whole-home estimate (headline, when a meter is configured) ---------
+    if cfg.whole_home.meter_entity:
+        cov = compute_coverage(
+            cfg.db_path,
+            cfg.whole_home.meter_entity,
+            full,
+            max_kwh_per_day=cfg.whole_home.max_plausible_kwh_per_day,
+        )
+        wh = compare_whole_home(full, spot, cov, cfg.dynamic, cfg.fixed, cfg.whole_home)
+        print(whole_home_summary(wh, tz))
+        print("\nMeter reading intervals (manual readings are noisy — >100% or")
+        print("very low coverage flags an unreliable reading):\n")
+        print(cov.intervals.to_string(index=False))
+        print()
+
+    # --- Measured-load detail (respects the configured time range) ----------
     start_ts, end_ts = _resolve_range(cfg, args.start, args.end)
+    consumption = full
     if start_ts is not None:
         consumption = consumption[consumption.index >= start_ts]
     if end_ts is not None:
         consumption = consumption[consumption.index < end_ts]
-    consumption = consumption.dropna()
-
     if consumption.empty:
         print("No consumption data in the selected range.", file=sys.stderr)
         return 1
 
-    spot = get_spot_prices(
-        consumption.index.min(),
-        consumption.index.max(),
-        market=cfg.market,
-        cache_path=cfg.cache_path,
-    )
-
     result = compare(consumption, spot, cfg.dynamic, cfg.fixed)
 
-    print(summary_text(result, cfg.dynamic, cfg.time_range.timezone))
+    print("Measured-load detail (plugs only, not whole-home):")
+    print(summary_text(result, cfg.dynamic, tz))
     print("\nMonthly breakdown (incl. base fee):\n")
     print(monthly_table(result))
 

@@ -1,0 +1,44 @@
+# Copy to config.yaml and adjust. config.yaml is gitignored.
+
+database:
+  # Path to a copy of your Home Assistant recorder SQLite DB.
+  path: data/home-assistant_v2.db
+
+consumption:
+  # statistic_ids (entity_ids) whose hourly energy is SUMMED to form total consumption.
+  # Option B: individual smart-plug energy meters. Add/remove freely.
+  # NOTE: only sum meters that do not overlap, or you will double-count.
+  entities:
+    - sensor.powermeter_1_summe_verbraucht
+    - sensor.powermeter_fernseher_summe_verbraucht
+    - sensor.powermeter_klimaanlage_summe_verbraucht
+    - sensor.powermeter_schreibtisch_summe_verbraucht
+    # - sensor.midea_portasplit_total_energy   # portable AC (data starts 2026-05-30)
+
+time_range:
+  # ISO dates (YYYY-MM-DD) or null for earliest/latest available. Interpreted in `timezone`.
+  start: null
+  end: null
+  timezone: Europe/Berlin
+
+prices:
+  market: DE                       # awattar bidding zone: DE (Germany/Lux) or AT (Austria)
+  cache_path: data/spot_prices.parquet
+
+# --- Dynamic (spot) tariff assumptions -------------------------------------
+# All *_ct values are NET ct/kWh. Spot + these are summed, then VAT applied.
+# Grid fees / tax / levies are pass-through and apply to any tariff; they are
+# included here so the dynamic bill is comparable to your all-in fixed price.
+# Replace the placeholders with your provider's / grid operator's real numbers.
+dynamic_tariff:
+  supplier_markup_ct: 1.50         # provider fee on top of spot (net)
+  grid_fees_ct: 8.00               # Netzentgelte incl. metering (net)
+  electricity_tax_ct: 2.05         # Stromsteuer (net, statutory)
+  levies_ct: 1.50                  # KWKG, §19 StromNEV, offshore, Konzessionsabgabe (net)
+  vat_rate: 0.19                   # MwSt
+  monthly_base_fee_eur: 12.00      # Grundpreis (gross)
+
+# --- Your current fixed tariff (for comparison) ----------------------------
+fixed_tariff:
+  working_price_ct: 35.00          # GROSS ct/kWh (all-in, incl. VAT)
+  monthly_base_fee_eur: 12.00      # Grundpreis (gross)

@@ -1,0 +1,25 @@
+# Home Assistant DB and any local data / price cache
+data/
+*.db
+*.parquet
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+
+# Generated reports / charts
+output/
+*.png
+*.csv
+
+# Local config (keep config.example.yaml tracked)
+config.yaml
+.env
+
+# Claude Code local settings
+.claude/settings.local.json
+.claude/*.tmp.*

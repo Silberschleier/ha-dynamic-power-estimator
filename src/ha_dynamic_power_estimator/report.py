@@ -155,21 +155,34 @@ def _charts(result: Result, out_dir: Path, tz: str) -> list[Path]:
     plt.close(fig)
     paths.append(p)
 
-    # 2) Hour-of-day: mean consumption vs mean spot price — does usage hit cheap hours?
+    # 2) Hour-of-day: mean consumption vs mean all-in dynamic price, with the
+    #    fixed tariff price as a reference line — shows which hours are cheaper
+    #    or dearer under dynamic than the flat rate (same all-in, gross basis).
     hod = pd.DataFrame(
         {
             "kwh": df.groupby(df.index.hour)["kwh"].mean(),
-            "spot_ct": df.groupby(df.index.hour)["spot_eur_kwh"].mean() * 100,
+            "dyn_ct": df.groupby(df.index.hour)["dyn_price"].mean() * 100,
         }
     )
+    fixed_ct = float(df["fixed_price"].iloc[0]) * 100
     fig, ax1 = plt.subplots(figsize=(10, 5))
     ax1.bar(hod.index, hod["kwh"], color="tab:blue", alpha=0.6, label="avg kWh")
     ax1.set_xlabel("hour of day")
     ax1.set_ylabel("avg consumption (kWh)", color="tab:blue")
     ax2 = ax1.twinx()
-    ax2.plot(hod.index, hod["spot_ct"], color="tab:red", marker="o", label="avg spot")
-    ax2.set_ylabel("avg spot price (ct/kWh)", color="tab:red")
-    ax1.set_title("Consumption vs. spot price by hour of day")
+    ax2.plot(hod.index, hod["dyn_ct"], color="tab:red", marker="o", label="avg dynamic price")
+    ax2.axhline(
+        fixed_ct,
+        color="tab:green",
+        linestyle="--",
+        linewidth=1.5,
+        label=f"fixed price ({fixed_ct:.1f} ct/kWh)",
+    )
+    # keep the fixed line comfortably inside the view
+    ax2.set_ylim(min(ax2.get_ylim()[0], fixed_ct * 0.9), max(ax2.get_ylim()[1], fixed_ct * 1.1))
+    ax2.set_ylabel("price (ct/kWh, all-in)", color="tab:red")
+    ax2.legend(loc="upper left", fontsize=8)
+    ax1.set_title("Consumption vs. price by hour of day")
     fig.tight_layout()
     p = out_dir / "hour_of_day.png"
     fig.savefig(p, dpi=110)

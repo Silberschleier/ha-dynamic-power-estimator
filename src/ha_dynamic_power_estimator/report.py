@@ -64,25 +64,36 @@ def whole_home_summary(wh: WholeHomeResult, tz: str) -> str:
         "",
         f" Fixed tariff total: {_eur(wh.fixed_total)}   ({eff(wh.fixed_total)})",
         "",
-        " Dynamic (spot) total — unmeasured energy priced by scenario:",
+        " Dynamic (spot) whole-home = measured + unmeasured + base fee:",
+        "",
+        f"   {'scenario':<24}{'measured':>10}{'unmeasured':>12}{'base':>8}"
+        f"{'TOTAL':>12}   {'vs fixed':>16}",
     ]
+    measured_dyn = wh.measured_dynamic_cost
+    base = wh.dyn_base_fees
     labels = {
-        "best": "best  (unmeasured load in cheapest hours)",
-        "average": "avg   (flat / neutral profile)",
-        "worst": "worst (unmeasured load in peak hours)",
+        "best": "best  (cheapest hours)",
+        "average": "avg   (flat profile)",
+        "worst": "worst (peak hours)",
     }
     for name in ("best", "average", "worst"):
         total = wh.dynamic_totals[name]
+        unmeasured = total - measured_dyn - base
         save = wh.savings(name)
-        verdict = "dynamic saves" if save > 0 else "dynamic costs extra"
+        verdict = f"saves {abs(save):.2f}" if save > 0 else f"costs +{abs(save):.2f}"
         lines.append(
-            f"   {labels[name]:<42}: {_eur(total)}  ({eff(total)})"
-            f"  -> {verdict} {_eur(abs(save))}"
+            f"   {labels[name]:<24}{measured_dyn:>10.2f}{unmeasured:>12.2f}{base:>8.2f}"
+            f"{total:>11.2f}€   {verdict:>16}"
         )
     lines += [
         "-" * 64,
-        f" Bottom line: vs fixed, dynamic ranges from {_eur(wh.savings('worst'))}"
-        f" to {_eur(wh.savings('best'))}, ~{_eur(wh.savings('average'))} on the neutral profile.",
+        f" Combined whole-home total (measured + unmeasured, incl. base):",
+        f"   dynamic {_eur(wh.dynamic_totals['average'])} (neutral)"
+        f"  vs fixed {_eur(wh.fixed_total)}"
+        f"  ->  saves ~{_eur(wh.savings('average'))}",
+        f"   full range: dynamic {_eur(wh.dynamic_totals['best'])} (best) .. "
+        f"{_eur(wh.dynamic_totals['worst'])} (worst),"
+        f" saving {_eur(wh.savings('worst'))}..{_eur(wh.savings('best'))} vs fixed.",
         "=" * 64,
     ]
     return "\n".join(lines)

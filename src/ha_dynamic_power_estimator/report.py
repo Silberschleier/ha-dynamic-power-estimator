@@ -155,31 +155,81 @@ def _charts(result: Result, out_dir: Path, tz: str) -> list[Path]:
     plt.close(fig)
     paths.append(p)
 
+    # 1b) Same, but including the monthly base fee — the actual all-in bill.
+    #     The base fee is a monthly charge, so it's added at monthly
+    #     resolution (result.monthly already has it folded in per calendar
+    #     month) rather than smeared across hours.
+    fig, ax = plt.subplots(figsize=(10, 5))
+    monthly = result.monthly
+    monthly["dyn_cost"].cumsum().plot(ax=ax, label="dynamic (spot)", marker="o")
+    monthly["fixed_cost"].cumsum().plot(ax=ax, label="fixed", marker="o")
+    ax.set_ylabel("cumulative total cost (EUR)")
+    ax.set_xlabel("")
+    ax.set_title("Cumulative electricity cost (incl. base fees)")
+    ax.legend()
+    fig.tight_layout()
+    p = out_dir / "cumulative_cost_total.png"
+    fig.savefig(p, dpi=110)
+    plt.close(fig)
+    paths.append(p)
+
     # 2) Hour-of-day: mean consumption vs mean all-in dynamic price, with the
     #    fixed tariff price as a reference line — shows which hours are cheaper
     #    or dearer under dynamic than the flat rate (same all-in, gross basis).
+    #    Solid lines include the monthly base fee, amortized per kWh, matching
+    #    the "effective price" in the text summary; dashed/dotted lines show
+    #    the underlying working price alone (excl. base fee).
     hod = pd.DataFrame(
         {
             "kwh": df.groupby(df.index.hour)["kwh"].mean(),
-            "dyn_ct": df.groupby(df.index.hour)["dyn_price"].mean() * 100,
+            "dyn_ct_raw": df.groupby(df.index.hour)["dyn_price"].mean() * 100,
         }
     )
-    fixed_ct = float(df["fixed_price"].iloc[0]) * 100
+    dyn_base_ct = result.dynamic_base_fees / result.total_kwh * 100 if result.total_kwh else 0.0
+    fixed_base_ct = result.fixed_base_fees / result.total_kwh * 100 if result.total_kwh else 0.0
+    hod["dyn_ct"] = hod["dyn_ct_raw"] + dyn_base_ct
+    fixed_ct_raw = float(df["fixed_price"].iloc[0]) * 100
+    fixed_ct = fixed_ct_raw + fixed_base_ct
     fig, ax1 = plt.subplots(figsize=(10, 5))
     ax1.bar(hod.index, hod["kwh"], color="tab:blue", alpha=0.6, label="avg kWh")
     ax1.set_xlabel("hour of day")
     ax1.set_ylabel("avg consumption (kWh)", color="tab:blue")
     ax2 = ax1.twinx()
-    ax2.plot(hod.index, hod["dyn_ct"], color="tab:red", marker="o", label="avg dynamic price")
+    ax2.plot(
+        hod.index,
+        hod["dyn_ct"],
+        color="tab:red",
+        marker="o",
+        label="avg dynamic price (incl. base fee)",
+    )
+    ax2.plot(
+        hod.index,
+        hod["dyn_ct_raw"],
+        color="tab:red",
+        marker="o",
+        linestyle=":",
+        alpha=0.6,
+        label="avg dynamic price (excl. base fee)",
+    )
     ax2.axhline(
         fixed_ct,
         color="tab:green",
         linestyle="--",
         linewidth=1.5,
-        label=f"fixed price ({fixed_ct:.1f} ct/kWh)",
+        label=f"fixed price (incl. base fee, {fixed_ct:.1f} ct/kWh)",
     )
-    # keep the fixed line comfortably inside the view
-    ax2.set_ylim(min(ax2.get_ylim()[0], fixed_ct * 0.9), max(ax2.get_ylim()[1], fixed_ct * 1.1))
+    ax2.axhline(
+        fixed_ct_raw,
+        color="tab:green",
+        linestyle=":",
+        linewidth=1.5,
+        alpha=0.6,
+        label=f"fixed price (excl. base fee, {fixed_ct_raw:.1f} ct/kWh)",
+    )
+    # keep both fixed lines comfortably inside the view
+    ax2.set_ylim(
+        min(ax2.get_ylim()[0], fixed_ct_raw * 0.9), max(ax2.get_ylim()[1], fixed_ct * 1.1)
+    )
     ax2.set_ylabel("price (ct/kWh, all-in)", color="tab:red")
     ax2.legend(loc="upper left", fontsize=8)
     ax1.set_title("Consumption vs. price by hour of day")

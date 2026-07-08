@@ -59,3 +59,20 @@ dynamic_tariff:
 fixed_tariff:
   working_price_ct: 35.00          # GROSS ct/kWh (all-in, incl. VAT)
   monthly_base_fee_eur: 12.00      # Grundpreis (gross)
+
+# --- Battery arbitrage estimate (optional) ---------------------------------
+# Simulates charging a battery in the cheapest hours and discharging it in the
+# priciest hours (e.g. an Anker Solix balcony-storage system), then reports the
+# savings vs. buying all that energy at the hourly dynamic price. Set
+# enabled: false (default) to skip this section entirely.
+battery:
+  enabled: false
+  capacity_kwh: 2.5                # usable battery capacity
+  round_trip_efficiency: 0.9       # charge/discharge losses
+  max_charge_w: 800                # grid charging power limit
+  max_discharge_to_grid_w: 800     # balcony-inverter feed-in limit into the house circuit
+  # A device plugged directly into the battery's own AC output bypasses the
+  # grid-feed limit above. Must be one of consumption.entities, or null to skip.
+  direct_device_entity: null       # e.g. sensor.midea_portasplit_total_energy
+  max_discharge_direct_w: 800      # the battery's own AC-output power limit
+  purchase_cost_eur: null          # set to compute a payback period

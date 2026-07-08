@@ -32,6 +32,12 @@ the difference.
 5. **Compare** — whole-home cost band (dynamic best/avg/worst vs fixed), plus a
    measured-load detail view with monthly breakdown and the **break-even markup**
    (the supplier fee at which dynamic stops paying off).
+6. **Battery (optional)** — simulates charging a battery (e.g. an Anker Solix
+   balcony-storage system) in the cheapest hours of each day and discharging it
+   in the priciest hours, bounded by its capacity and power limits, and reports
+   the resulting savings, annualized savings, and payback period. A device
+   plugged directly into the battery's own AC output (bypassing its grid-feed
+   power limit) can be modelled separately via `battery.direct_device_entity`.
 
 ## Setup
 
@@ -63,7 +69,8 @@ python -m ha_dynamic_power_estimator.cli --start 2025-06-01 --end 2025-08-31 --n
 ```
 
 Outputs to `output/`: `hourly.csv`, `monthly.csv`, `cumulative_cost.png`,
-`hour_of_day.png`.
+`cumulative_cost_total.png`, `hour_of_day.png`, and — if `battery.enabled` —
+`battery_hourly.csv` and `battery.png`.
 
 ## Configuration
 
@@ -80,6 +87,12 @@ Everything lives in `config.yaml` (see `config.example.yaml`):
   spurious initial-sync reading; `price_quantile` sets how many hours count as
   cheap/expensive for the best/worst bounds; `average_profile` is `flat` or
   `measured`.
+- `battery` — optional battery arbitrage estimate (`enabled: false` skips it).
+  `capacity_kwh`, `max_charge_w` and `max_discharge_to_grid_w` describe the
+  battery and its balcony-inverter feed-in limit; `direct_device_entity` names
+  one of `consumption.entities` that's plugged straight into the battery's own
+  AC output (`max_discharge_direct_w`), bypassing that feed-in limit;
+  `purchase_cost_eur` turns on a payback-period estimate.
 
 ## Caveats
 

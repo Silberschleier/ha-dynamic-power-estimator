@@ -6,8 +6,9 @@ from pathlib import Path
 
 import pandas as pd
 
+from .battery import BatteryResult
 from .compare import Result, WholeHomeResult
-from .config import DynamicTariff
+from .config import Battery, DynamicTariff
 
 
 def _eur(x: float) -> str:
@@ -99,6 +100,39 @@ def whole_home_summary(wh: WholeHomeResult, tz: str) -> str:
     return "\n".join(lines)
 
 
+def battery_summary(bat: BatteryResult, battery: Battery) -> str:
+    lines = [
+        "=" * 60,
+        " Battery arbitrage estimate (charge cheap, discharge peak)",
+        "=" * 60,
+        f" Simulated span       : {bat.days:.1f} day(s)",
+        f" Capacity / charge cap: {battery.capacity_kwh:.1f} kWh / {battery.max_charge_w:.0f} W",
+        f" Discharge cap (grid) : {battery.max_discharge_to_grid_w:.0f} W",
+    ]
+    if battery.direct_device_entity:
+        lines.append(
+            f" Direct-plugged device: {battery.direct_device_entity} "
+            f"(cap {battery.max_discharge_direct_w:.0f} W, bypasses grid-feed limit)"
+        )
+    lines += [
+        f" Total charged        : {bat.total_charge_kwh:,.1f} kWh",
+        f" Total discharged     : {bat.total_discharge_kwh:,.1f} kWh",
+        "-" * 60,
+        f" Cost without battery : {_eur(bat.cost_baseline)}",
+        f" Cost with battery    : {_eur(bat.cost_with_battery)}",
+        f" Savings              : {_eur(bat.savings)}  ({bat.annualized_savings:,.2f} EUR/year)",
+    ]
+    if battery.purchase_cost_eur:
+        payback = (
+            f"{bat.payback_years:.1f} years"
+            if bat.payback_years is not None
+            else "never (no net savings)"
+        )
+        lines.append(f" Purchase cost        : {_eur(battery.purchase_cost_eur)}  ->  payback in {payback}")
+    lines.append("=" * 60)
+    return "\n".join(lines)
+
+
 def monthly_table(result: Result) -> str:
     m = result.monthly.copy()
     m.index = m.index.strftime("%Y-%m")
@@ -114,7 +148,9 @@ def monthly_table(result: Result) -> str:
     return m.round(2).to_string()
 
 
-def write_outputs(result: Result, out_dir: str | Path, tz: str) -> list[Path]:
+def write_outputs(
+    result: Result, out_dir: str | Path, tz: str, battery: BatteryResult | None = None
+) -> list[Path]:
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
@@ -127,7 +163,14 @@ def write_outputs(result: Result, out_dir: str | Path, tz: str) -> list[Path]:
     result.monthly.to_csv(monthly_csv)
     written.append(monthly_csv)
 
+    if battery is not None:
+        battery_csv = out_dir / "battery_hourly.csv"
+        battery.hourly.to_csv(battery_csv)
+        written.append(battery_csv)
+
     written.extend(_charts(result, out_dir, tz))
+    if battery is not None:
+        written.extend(_battery_chart(battery, out_dir))
     return written
 
 
@@ -240,3 +283,50 @@ def _charts(result: Result, out_dir: Path, tz: str) -> list[Path]:
     paths.append(p)
 
     return paths
+
+
+def _battery_chart(battery: BatteryResult, out_dir: Path) -> list[Path]:
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    df = battery.hourly
+    fig, (ax1, ax2) = plt.subplots(2, 1, figsize=(10, 8))
+
+    # Top: cumulative savings vs. no-battery baseline over the whole period.
+    savings = (df["cost_baseline"] - df["cost_with_battery"]).cumsum()
+    ax1.plot(savings.index, savings.values, color="tab:purple")
+    ax1.set_ylabel("cumulative savings (EUR)")
+    ax1.set_title("Battery: cumulative savings vs. no battery")
+    ax1.axhline(0, color="grey", linewidth=0.8)
+
+    # Bottom: one representative week — price vs. charge/discharge behaviour.
+    # Use the most recent week rather than the first: consumption entities
+    # (e.g. a direct-plugged device) may not have existed at the start of the
+    # data, which would otherwise make the sample look like the device never
+    # runs.
+    week_start = df.index.max() - pd.Timedelta(days=7)
+    week = df[df.index > week_start]
+    ax2b = ax2.twinx()
+    ax2.bar(week.index, week["charge_kwh"], width=0.03, color="tab:blue", label="charge")
+    ax2.bar(
+        week.index,
+        -(week["discharge_grid_kwh"] + week["discharge_direct_kwh"]),
+        width=0.03,
+        color="tab:orange",
+        label="discharge",
+    )
+    ax2.set_ylabel("charge (+) / discharge (-) kWh")
+    ax2b.plot(week.index, week["price"] * 100, color="tab:red", linewidth=1.2, label="price")
+    ax2b.set_ylabel("price (ct/kWh)", color="tab:red")
+    ax2.set_title(f"Sample week starting {week.index.min():%Y-%m-%d}")
+    lines1, labels1 = ax2.get_legend_handles_labels()
+    lines2, labels2 = ax2b.get_legend_handles_labels()
+    ax2.legend(lines1 + lines2, labels1 + labels2, loc="upper left", fontsize=8)
+
+    fig.tight_layout()
+    p = out_dir / "battery.png"
+    fig.savefig(p, dpi=110)
+    plt.close(fig)
+    return [p]

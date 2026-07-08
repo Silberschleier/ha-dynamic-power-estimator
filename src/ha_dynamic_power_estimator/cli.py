@@ -8,12 +8,19 @@ from pathlib import Path
 
 import pandas as pd
 
+from .battery import simulate_battery
 from .compare import compare, compare_whole_home
 from .config import Config
 from .coverage import compute_coverage
 from .ha_data import available_energy_statistics, read_hourly_consumption
 from .prices import get_spot_prices
-from .report import monthly_table, summary_text, whole_home_summary, write_outputs
+from .report import (
+    battery_summary,
+    monthly_table,
+    summary_text,
+    whole_home_summary,
+    write_outputs,
+)
 
 
 def _resolve_range(cfg: Config, cli_start: str | None, cli_end: str | None):
@@ -49,9 +56,8 @@ def main(argv: list[str] | None = None) -> int:
         print(available_energy_statistics(cfg.db_path).to_string(index=False))
         return 0
 
-    full = read_hourly_consumption(
-        cfg.db_path, cfg.entities, tz=cfg.time_range.timezone
-    )["total"].dropna()
+    wide = read_hourly_consumption(cfg.db_path, cfg.entities, tz=cfg.time_range.timezone)
+    full = wide["total"].dropna()
 
     if full.empty:
         print("No consumption data found for the configured entities.", file=sys.stderr)
@@ -95,8 +101,27 @@ def main(argv: list[str] | None = None) -> int:
     print("\nMonthly breakdown (incl. base fee):\n")
     print(monthly_table(result))
 
+    bat = None
+    if cfg.battery.enabled:
+        direct_entity = cfg.battery.direct_device_entity
+        direct_kwh = None
+        if direct_entity:
+            if direct_entity not in wide.columns:
+                print(
+                    f"\nWarning: battery.direct_device_entity {direct_entity!r} not in "
+                    "consumption.entities; ignoring direct-plug modelling.",
+                    file=sys.stderr,
+                )
+            else:
+                direct_kwh = wide[direct_entity]
+        bat = simulate_battery(
+            result.hourly["dyn_price"], result.hourly["kwh"], direct_kwh, cfg.battery, tz
+        )
+        print()
+        print(battery_summary(bat, cfg.battery))
+
     if not args.no_charts:
-        written = write_outputs(result, args.output, cfg.time_range.timezone)
+        written = write_outputs(result, args.output, cfg.time_range.timezone, battery=bat)
         print("\nWrote:")
         for p in written:
             print(f"  {p}")

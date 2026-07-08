@@ -50,6 +50,23 @@ class WholeHome:
 
 
 @dataclass
+class Battery:
+    enabled: bool = False
+    capacity_kwh: float = 2.5
+    round_trip_efficiency: float = 0.9
+    max_charge_w: float = 800.0
+    max_discharge_to_grid_w: float = 800.0
+    # Power limit when feeding a device plugged directly into the battery's own
+    # AC output, bypassing the balcony-inverter grid-feed limit above.
+    max_discharge_direct_w: float = 800.0
+    # One of consumption.entities, whose load is served directly by the battery
+    # rather than through the grid-feed limit. None = no direct-plugged device.
+    direct_device_entity: str | None = None
+    # Upfront cost (EUR), used only to compute a payback period.
+    purchase_cost_eur: float | None = None
+
+
+@dataclass
 class Config:
     db_path: Path
     entities: list[str]
@@ -59,6 +76,7 @@ class Config:
     dynamic: DynamicTariff
     fixed: FixedTariff
     whole_home: WholeHome
+    battery: Battery
     _base_dir: Path = field(default=Path("."))
 
     @classmethod
@@ -88,5 +106,6 @@ class Config:
             dynamic=DynamicTariff(**(raw.get("dynamic_tariff") or {})),
             fixed=FixedTariff(**(raw.get("fixed_tariff") or {})),
             whole_home=WholeHome(**(raw.get("whole_home") or {})),
+            battery=Battery(**(raw.get("battery") or {})),
             _base_dir=base_dir,
         )

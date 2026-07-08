@@ -190,3 +190,54 @@ def test_whole_home_scenarios_bracket():
     span_days = (cov.end - cov.start).total_seconds() / 86400
     expected_base = span_days / (365.25 / 12) * 10.0
     assert r.fixed_total == pytest.approx(100.0 * 0.35 + expected_base)
+
+
+def test_battery_charges_cheap_discharges_expensive():
+    from ha_dynamic_power_estimator.battery import simulate_battery
+    from ha_dynamic_power_estimator.config import Battery
+
+    idx = pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC")
+    # Cheap at night (hours 0-5), expensive in the evening (hours 18-20).
+    price = pd.Series(0.30, index=idx)
+    price.iloc[0:6] = 0.10
+    price.iloc[18:21] = 0.50
+    demand = pd.Series(0.5, index=idx)  # flat 0.5 kWh/hour demand
+
+    battery = Battery(
+        capacity_kwh=1.5,  # exactly matches the 3 expensive hours' demand (0.5 kWh each)
+        round_trip_efficiency=1.0,
+        max_charge_w=1000,
+        max_discharge_to_grid_w=1000,
+    )
+    bat = simulate_battery(price, demand, None, battery, tz="UTC")
+
+    # Charging only happened in cheap hours, discharging only in expensive ones.
+    charged_hours = set(bat.hourly.index[bat.hourly["charge_kwh"] > 0].hour)
+    discharged_hours = set(bat.hourly.index[bat.hourly["discharge_grid_kwh"] > 0].hour)
+    assert charged_hours <= {0, 1, 2, 3, 4, 5}
+    assert discharged_hours == {18, 19, 20}
+    assert bat.total_charge_kwh == pytest.approx(1.5)
+    assert bat.savings > 0
+
+
+def test_battery_direct_device_bypasses_grid_limit():
+    from ha_dynamic_power_estimator.battery import simulate_battery
+    from ha_dynamic_power_estimator.config import Battery
+
+    idx = pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC")
+    price = pd.Series(0.30, index=idx)
+    price.iloc[0:6] = 0.10
+    price.iloc[20] = 0.60
+    demand = pd.Series(0.1, index=idx)
+    direct = pd.Series(0.0, index=idx)
+    direct.iloc[20] = 1.5  # a big load at the direct-plugged device, one expensive hour
+
+    battery = Battery(
+        capacity_kwh=2.0,
+        round_trip_efficiency=1.0,
+        max_charge_w=1000,
+        max_discharge_to_grid_w=500,   # would not cover 1.5 kWh in one hour
+        max_discharge_direct_w=2000,   # but the direct output can
+    )
+    bat = simulate_battery(price, demand + direct, direct, battery, tz="UTC")
+    assert bat.hourly.loc[idx[20], "discharge_direct_kwh"] == pytest.approx(1.5)

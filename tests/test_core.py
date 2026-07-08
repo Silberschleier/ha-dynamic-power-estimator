@@ -241,3 +241,69 @@ def test_battery_direct_device_bypasses_grid_limit():
     )
     bat = simulate_battery(price, demand + direct, direct, battery, tz="UTC")
     assert bat.hourly.loc[idx[20], "discharge_direct_kwh"] == pytest.approx(1.5)
+
+
+def test_synthetic_unmeasured_hourly_profiles():
+    from ha_dynamic_power_estimator.coverage import synthetic_unmeasured_hourly
+
+    idx = pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC")
+    price = pd.Series(0.30, index=idx)
+    price.iloc[0:6] = 0.10  # cheapest quarter
+    price.iloc[18:24] = 0.50  # priciest quarter
+    measured = pd.Series(1.0, index=idx)
+    measured.iloc[12] = 5.0  # a distinct peak in the measured shape
+
+    flat = synthetic_unmeasured_hourly(price, measured, 24.0, "flat")
+    assert flat.sum() == pytest.approx(24.0)
+    assert flat.nunique() == 1
+
+    shaped = synthetic_unmeasured_hourly(price, measured, 24.0, "measured")
+    assert shaped.sum() == pytest.approx(24.0)
+    assert shaped.idxmax() == idx[12]  # follows the measured load's own peak
+
+    best = synthetic_unmeasured_hourly(price, measured, 24.0, "best", price_quantile=0.25)
+    assert best.sum() == pytest.approx(24.0)
+    assert set(best[best > 0].index) == set(idx[0:6])  # only the cheapest hours
+
+    worst = synthetic_unmeasured_hourly(price, measured, 24.0, "worst", price_quantile=0.25)
+    assert set(worst[worst > 0].index) == set(idx[18:24])  # only the priciest hours
+
+
+def test_simulate_battery_whole_home_brackets_savings():
+    from ha_dynamic_power_estimator.battery import simulate_battery_whole_home
+    from ha_dynamic_power_estimator.config import Battery, DynamicTariff, WholeHome
+    from ha_dynamic_power_estimator.coverage import Coverage
+
+    idx = pd.date_range("2026-01-01", periods=48, freq="h", tz="UTC")
+    spot = pd.Series(0.10, index=idx)
+    spot.iloc[[h for h in range(48) if h % 24 in range(18, 21)]] = 0.50  # evening peak
+    measured = pd.Series(0.2, index=idx)  # small measured load, plenty of headroom
+
+    coverage = Coverage(
+        start=idx[0],
+        end=idx[-1] + pd.Timedelta(hours=1),
+        whole_home_kwh=100.0,
+        measured_kwh=float(measured.sum()),
+        uncovered_kwh=100.0 - float(measured.sum()),
+        ratio=float(measured.sum()) / 100.0,
+        intervals=pd.DataFrame(),
+    )
+    dynamic = DynamicTariff(monthly_base_fee_eur=0.0)
+    whole_home = WholeHome(price_quantile=0.25, average_profile="flat")
+    battery = Battery(
+        capacity_kwh=5.0,
+        round_trip_efficiency=1.0,
+        max_charge_w=5000,
+        max_discharge_to_grid_w=5000,
+        purchase_cost_eur=100.0,
+    )
+
+    results = simulate_battery_whole_home(
+        spot, measured, None, coverage, dynamic, whole_home, battery, tz="UTC"
+    )
+    assert set(results) == {"best", "average", "worst"}
+    # Unmeasured load concentrated in already-cheap hours ("best") leaves less
+    # room for arbitrage than concentrating it in the priciest ("worst") hours.
+    assert results["best"].savings <= results["average"].savings <= results["worst"].savings
+    for r in results.values():
+        assert r.savings >= 0

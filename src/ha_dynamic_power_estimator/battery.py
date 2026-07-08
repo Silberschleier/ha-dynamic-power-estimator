@@ -19,7 +19,9 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from .config import Battery
+from .config import Battery, DynamicTariff, WholeHome
+from .coverage import Coverage, synthetic_unmeasured_hourly
+from .tariff import dynamic_gross_price_eur_kwh
 
 
 @dataclass
@@ -154,3 +156,38 @@ def simulate_battery(
         annualized_savings=annualized_savings,
         payback_years=payback_years,
     )
+
+
+def simulate_battery_whole_home(
+    spot: pd.Series,
+    measured_kwh: pd.Series,
+    direct_kwh: pd.Series | None,
+    coverage: Coverage,
+    dynamic: DynamicTariff,
+    whole_home: WholeHome,
+    battery: Battery,
+    tz: str,
+) -> dict[str, BatteryResult]:
+    """Battery savings against measured + unmeasured load, bracketed like
+    ``compare_whole_home``: the unmeasured remainder's total is known but its
+    hourly timing isn't, so each scenario assumes a different timing profile
+    for it (see ``synthetic_unmeasured_hourly``) before running the same
+    day-ahead arbitrage simulation used for the measured-only estimate.
+    """
+    df = pd.DataFrame({"kwh": measured_kwh, "spot": spot}).dropna()
+    df = df[(df.index >= coverage.start) & (df.index < coverage.end)]
+    if df.empty:
+        raise ValueError("no overlapping hours within the coverage span")
+
+    price = dynamic_gross_price_eur_kwh(df["spot"], dynamic)
+    measured = df["kwh"]
+
+    profiles = {"best": "best", "average": whole_home.average_profile, "worst": "worst"}
+    results = {}
+    for scenario, profile in profiles.items():
+        unmeasured = synthetic_unmeasured_hourly(
+            price, measured, coverage.uncovered_kwh, profile, whole_home.price_quantile
+        )
+        combined = measured + unmeasured
+        results[scenario] = simulate_battery(price, combined, direct_kwh, battery, tz)
+    return results

@@ -38,6 +38,11 @@ the difference.
    the resulting savings, annualized savings, and payback period. A device
    plugged directly into the battery's own AC output (bypassing its grid-feed
    power limit) can be modelled separately via `battery.direct_device_entity`.
+   When a whole-home meter is also configured, a second estimate runs the same
+   simulation against measured + unmeasured load: since the unmeasured
+   remainder's hourly timing is unknown, it's bracketed the same way as the
+   whole-home cost estimate (best/average/worst), giving a battery savings
+   range rather than a single number that ignores half the house.
 
 ## Setup
 

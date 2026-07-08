@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from .battery import simulate_battery
+from .battery import simulate_battery, simulate_battery_whole_home
 from .compare import compare, compare_whole_home
 from .config import Config
 from .coverage import compute_coverage
@@ -16,6 +16,7 @@ from .ha_data import available_energy_statistics, read_hourly_consumption
 from .prices import get_spot_prices
 from .report import (
     battery_summary,
+    battery_whole_home_summary,
     monthly_table,
     summary_text,
     whole_home_summary,
@@ -68,6 +69,18 @@ def main(argv: list[str] | None = None) -> int:
     )
     tz = cfg.time_range.timezone
 
+    direct_kwh_full = None
+    if cfg.battery.enabled and cfg.battery.direct_device_entity:
+        direct_entity = cfg.battery.direct_device_entity
+        if direct_entity not in wide.columns:
+            print(
+                f"\nWarning: battery.direct_device_entity {direct_entity!r} not in "
+                "consumption.entities; ignoring direct-plug modelling.",
+                file=sys.stderr,
+            )
+        else:
+            direct_kwh_full = wide[direct_entity]
+
     # --- Whole-home estimate (headline, when a meter is configured) ---------
     if cfg.whole_home.meter_entity:
         cov = compute_coverage(
@@ -82,6 +95,13 @@ def main(argv: list[str] | None = None) -> int:
         print("very low coverage flags an unreliable reading):\n")
         print(cov.intervals.to_string(index=False))
         print()
+
+        if cfg.battery.enabled:
+            wh_bat = simulate_battery_whole_home(
+                spot, full, direct_kwh_full, cov, cfg.dynamic, cfg.whole_home, cfg.battery, tz
+            )
+            print(battery_whole_home_summary(wh_bat, cfg.battery, cov, tz))
+            print()
 
     # --- Measured-load detail (respects the configured time range) ----------
     start_ts, end_ts = _resolve_range(cfg, args.start, args.end)
@@ -103,19 +123,8 @@ def main(argv: list[str] | None = None) -> int:
 
     bat = None
     if cfg.battery.enabled:
-        direct_entity = cfg.battery.direct_device_entity
-        direct_kwh = None
-        if direct_entity:
-            if direct_entity not in wide.columns:
-                print(
-                    f"\nWarning: battery.direct_device_entity {direct_entity!r} not in "
-                    "consumption.entities; ignoring direct-plug modelling.",
-                    file=sys.stderr,
-                )
-            else:
-                direct_kwh = wide[direct_entity]
         bat = simulate_battery(
-            result.hourly["dyn_price"], result.hourly["kwh"], direct_kwh, cfg.battery, tz
+            result.hourly["dyn_price"], result.hourly["kwh"], direct_kwh_full, cfg.battery, tz
         )
         print()
         print(battery_summary(bat, cfg.battery))

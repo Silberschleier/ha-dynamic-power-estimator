@@ -116,3 +116,41 @@ def compute_coverage(
         ratio=measured / whole_home if whole_home else float("nan"),
         intervals=pd.DataFrame(rows),
     )
+
+
+def synthetic_unmeasured_hourly(
+    price: pd.Series,
+    measured: pd.Series,
+    uncovered_kwh: float,
+    profile: str,
+    price_quantile: float = 0.25,
+) -> pd.Series:
+    """Plausible hourly kWh for the unmeasured remainder, over ``price``'s index.
+
+    Only the total (``uncovered_kwh``) is known — the actual timing isn't — so
+    this fills in an assumed shape, matching the bracketing already used for
+    the whole-home cost estimate: ``flat`` spreads it evenly, ``measured``
+    scales the plug load's own shape, and ``best``/``worst`` concentrate it
+    into the cheapest/priciest ``price_quantile`` share of hours.
+    """
+    idx = price.index
+    if len(idx) == 0 or uncovered_kwh <= 0:
+        return pd.Series(0.0, index=idx)
+
+    if profile == "measured":
+        m = measured.reindex(idx).fillna(0.0)
+        total = float(m.sum())
+        if total <= 0:
+            return pd.Series(uncovered_kwh / len(idx), index=idx)
+        return m / total * uncovered_kwh
+
+    if profile in ("best", "worst"):
+        k = max(1, int(len(idx) * price_quantile))
+        ordered = price.sort_values(ascending=(profile == "best"))
+        chosen = ordered.iloc[:k].index
+        s = pd.Series(0.0, index=idx)
+        s.loc[chosen] = uncovered_kwh / k
+        return s
+
+    # flat
+    return pd.Series(uncovered_kwh / len(idx), index=idx)

@@ -9,6 +9,7 @@ import pandas as pd
 from .battery import BatteryResult
 from .compare import Result, WholeHomeResult
 from .config import Battery, DynamicTariff
+from .coverage import Coverage
 
 
 def _eur(x: float) -> str:
@@ -130,6 +131,42 @@ def battery_summary(bat: BatteryResult, battery: Battery) -> str:
         )
         lines.append(f" Purchase cost        : {_eur(battery.purchase_cost_eur)}  ->  payback in {payback}")
     lines.append("=" * 60)
+    return "\n".join(lines)
+
+
+def battery_whole_home_summary(
+    results: dict[str, BatteryResult], battery: Battery, coverage: Coverage, tz: str
+) -> str:
+    span = f"{coverage.start.tz_convert(tz):%Y-%m-%d} to {coverage.end.tz_convert(tz):%Y-%m-%d}"
+    lines = [
+        "=" * 68,
+        " Battery arbitrage — whole-home estimate (measured + unmeasured)",
+        "=" * 68,
+        f" Coverage span        : {span}",
+        f" Capacity / charge cap: {battery.capacity_kwh:.1f} kWh / {battery.max_charge_w:.0f} W",
+        f" Unmeasured remainder : {coverage.uncovered_kwh:,.1f} kWh (timing unknown -> bracketed)",
+        "",
+        f"   {'scenario':<30}{'charged':>9}{'discharged':>12}{'savings':>11}"
+        f"{'ann. savings':>14}{'payback':>10}",
+    ]
+    labels = {
+        "best": "best  (unmeasured, cheap hrs)",
+        "average": "avg   (flat/measured profile)",
+        "worst": "worst (unmeasured, peak hrs)",
+    }
+    for name in ("best", "average", "worst"):
+        r = results[name]
+        payback = f"{r.payback_years:.1f}y" if r.payback_years is not None else "never"
+        lines.append(
+            f"   {labels[name]:<30}{r.total_charge_kwh:>8.1f}{r.total_discharge_kwh:>12.1f}"
+            f"{r.savings:>10.2f}€{r.annualized_savings:>13.2f}€{payback:>10}"
+        )
+    lo, hi = sorted((results["best"].savings, results["worst"].savings))
+    lines += [
+        "-" * 68,
+        f" Savings range: {_eur(lo)} .. {_eur(hi)}, averaging ~{_eur(results['average'].savings)}.",
+        "=" * 68,
+    ]
     return "\n".join(lines)
 
 
